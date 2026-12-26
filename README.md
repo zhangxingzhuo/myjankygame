@@ -82,6 +82,11 @@ stick_fight/
 ├── figure.py        # 程序化火柴人姿势（含招式动作与 AI 抬手预警）
 ├── hud.py           # 背景、血条/体力条、选人卡片、结算页、调试面板、中文描边字
 ├── test_rules.py    # 规则与回放单元测试
+├── LICENSE          # MIT 开源协议
 ├── screenshots/     # README 预览图
 └── release/         # 打包好的 StickFight.exe
 ```
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源，你可以自由游玩、修改、分发，或用于其他项目，只需保留原始版权声明。
