@@ -10,7 +10,10 @@ Windows 10/11（64 位）双击即可，不需要安装 Python：
 
 - 下载 [`release/StickFight.exe`](release/StickFight.exe) 后运行
 - 首次运行若出现 **“Windows 已保护你的电脑”**，点 **更多信息 → 仍要运行**
-- 如果浏览器/聊天软件拦截 exe，把 exe 压缩成 zip 再传即可
+
+懒得写代码用了AI
+
+哦对了，你知道吗，如果打不过，开局前压一直按J出直拳就能赢，哈哈哈，以后可能会改掉
 
 ![对战画面](screenshots/fight.png)
 
