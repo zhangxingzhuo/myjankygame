@@ -84,7 +84,6 @@ stick_fight/
 ├── hud.py           # 背景、血条/体力条、选人卡片、结算页、调试面板、中文描边字
 ├── test_rules.py    # 规则与回放单元测试
 ├── LICENSE          # MIT 开源协议
-├── screenshots/     # README 预览图
 └── release/         # 打包好的 StickFight.exe
 ```
 
