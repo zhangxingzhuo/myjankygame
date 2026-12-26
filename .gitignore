@@ -22,3 +22,5 @@ selftest_*.json
 .idea/
 .DS_Store
 Thumbs.db
+
+screenshots/
