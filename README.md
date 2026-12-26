@@ -91,3 +91,9 @@ stick_fight/
 ## 开源协议
 
 本项目采用 [MIT License](LICENSE) 开源，你可以自由游玩、修改、分发，或用于其他项目，只需保留原始版权声明。
+
+## 字体说明
+
+本项目**不包含、也不分发任何字体文件**。界面文字在运行时读取 Windows 自带的系统字体（微软雅黑 `msyh.ttc` / 黑体 `simhei.ttf`，以及兼容回退 `arialuni.ttf`；都找不到时回退到 pygame 默认字体），因此无需在仓库中附带微软雅黑或黑体，也不能把它们打包进项目再分发。
+
+如果要移植到没有这些字体的系统，建议换用 [思源黑体 / Noto Sans SC](https://github.com/notofonts/noto-cjk) 等 SIL OFL 开源字体，并随字体附带 `OFL.txt`。
