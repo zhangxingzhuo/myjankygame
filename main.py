@@ -34,39 +34,127 @@ KEY_TO_ACTION = {
 }
 
 SOUNDS = {}
+AUDIO_RATE = 44100
 
 
 # ---------------- 程序化音效（无外部素材） ----------------
-def _tone(f0, f1, ms, vol=0.5, noise=0.0, seed=1):
-    sr = 22050
-    n = max(1, int(sr * ms / 1000.0))
+def _pack_sound(samples, volume=1.0):
+    """把浮点采样归一化成 16bit 单声道 Sound，并按设定音量播放。"""
+    peak = max(1e-6, max(abs(v) for v in samples))
+    data = array.array("h", (
+        int(max(-1.0, min(1.0, v / peak * 0.98)) * 32767) for v in samples
+    ))
+    snd = pygame.mixer.Sound(buffer=data.tobytes())
+    snd.set_volume(max(0.0, min(1.0, volume)))
+    return snd
+
+
+def _impact(ms, f0, f1, body, noise, crack, seed, tail=2.4, sub=0.0):
+    """拳头到肉的撞击：低频下潜 + 快速衰减噪声 + 极短敲击瞬态。"""
+    n = max(1, int(AUDIO_RATE * ms / 1000.0))
     rng = random.Random(seed)
+    two_pi = 2.0 * math.pi
+    buf = [0.0] * n
     phase = 0.0
-    buf = []
+    prev_nz = 0.0
     for i in range(n):
         t = i / n
-        freq = f0 + (f1 - f0) * t
-        phase += 2.0 * math.pi * freq / sr
-        env = (1.0 - t) ** 2
-        v = math.sin(phase) * (1.0 - noise) + (rng.random() * 2.0 - 1.0) * noise
-        buf.append(int(max(-1.0, min(1.0, v * env * vol)) * 32767))
-    return pygame.mixer.Sound(buffer=array.array("h", buf).tobytes())
+        tt = i / AUDIO_RATE
+        freq = f1 + (f0 - f1) * (1.0 - t) ** 2.0
+        phase += two_pi * freq / AUDIO_RATE
+        env = (1.0 - t) ** tail
+        attack = min(1.0, tt / 0.0025)
+        v = (math.sin(phase) + 0.35 * math.sin(2.0 * phase + 0.4)) * body * env * attack
+        if sub:
+            v += math.sin(phase * 0.5) * sub * env * attack
+        nz = rng.uniform(-1.0, 1.0)
+        v += (nz - prev_nz * 0.7) * noise * math.exp(-tt * 55.0) * attack
+        prev_nz = nz
+        v += nz * crack * math.exp(-tt * 260.0)
+        buf[i] = v
+    return buf
+
+
+def _whoosh(ms, low, high, seed, power=1.4):
+    """挥空/闪避的气流声：带通噪声，先涨后消。"""
+    n = max(1, int(AUDIO_RATE * ms / 1000.0))
+    rng = random.Random(seed)
+    buf = [0.0] * n
+    lp = 0.0
+    prev = 0.0
+    for i in range(n):
+        t = i / n
+        tt = i / AUDIO_RATE
+        nz = rng.uniform(-1.0, 1.0)
+        lp += (nz - lp) * low
+        hp = nz - prev
+        prev = nz
+        env = math.sin(math.pi * (t ** 0.72)) ** power
+        env *= (1.0 - t) ** 0.35
+        buf[i] = (lp * (1.0 - high) + hp * high) * env * (0.8 + 0.2 * math.sin(tt * 70.0))
+    return buf
+
+
+def _grunt(ms, f0, f1, seed):
+    """受击短促闷哼：带轻微颤音的低频谐波。"""
+    n = max(1, int(AUDIO_RATE * ms / 1000.0))
+    rng = random.Random(seed)
+    two_pi = 2.0 * math.pi
+    buf = [0.0] * n
+    phase = 0.0
+    for i in range(n):
+        t = i / n
+        tt = i / AUDIO_RATE
+        f = (f1 + (f0 - f1) * (1.0 - t) ** 1.1) * (1.0 + 0.025 * math.sin(two_pi * 27.0 * tt))
+        phase += two_pi * f / AUDIO_RATE
+        env = min(1.0, tt / 0.012) * (1.0 - t) ** 1.5
+        v = (0.70 * math.sin(phase) + 0.42 * math.sin(2.0 * phase + 0.3)
+             + 0.16 * math.sin(3.1 * phase))
+        buf[i] = v * env + rng.uniform(-1.0, 1.0) * 0.05 * env
+    return buf
+
+
+def _chime(notes, note_ms, seed=0):
+    """连续提示音（选人确认/重开）。"""
+    n_note = max(1, int(AUDIO_RATE * note_ms / 1000.0))
+    two_pi = 2.0 * math.pi
+    buf = []
+    for f in notes:
+        phase = 0.0
+        for i in range(n_note):
+            t = i / n_note
+            tt = i / AUDIO_RATE
+            phase += two_pi * f / AUDIO_RATE
+            env = min(1.0, tt / 0.003) * (1.0 - t) ** 1.8
+            buf.append((math.sin(phase) + 0.25 * math.sin(2.0 * phase)) * env)
+    return buf
 
 
 def init_audio():
     global SOUNDS
     SOUNDS = {}
     try:
-        pygame.mixer.pre_init(22050, -16, 1, 512)
-        pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=512)
+        info = pygame.mixer.get_init()
+        if info and (info[0] != AUDIO_RATE or info[2] != 1):
+            pygame.mixer.quit()
+            info = None
+        if not info:
+            pygame.mixer.init(frequency=AUDIO_RATE, size=-16, channels=1, buffer=512)
         SOUNDS = {
-            "hit": _tone(170, 70, 110, 0.55, 0.30, 11),
-            "hit_heavy": _tone(120, 48, 160, 0.7, 0.35, 12),
-            "block": _tone(560, 320, 70, 0.35, 0.12, 13),
-            "whiff": _tone(90, 60, 170, 0.15, 0.88, 14),
-            "dodge": _tone(700, 980, 90, 0.28, 0.05, 15),
-            "select": _tone(720, 900, 45, 0.22, 0.0, 16),
-            "ko": _tone(240, 60, 380, 0.5, 0.12, 17),
+            "hit": _pack_sound(
+                _impact(150, 200, 58, 0.85, 0.38, 0.55, 11, tail=2.5), 0.9),
+            "hit_heavy": _pack_sound(
+                _impact(270, 150, 38, 1.0, 0.46, 0.60, 12, tail=2.0, sub=0.35), 1.0),
+            "hurt": _pack_sound(_grunt(150, 175, 92, 21), 0.55),
+            "block": _pack_sound(
+                _impact(95, 1100, 430, 0.45, 0.24, 0.85, 13, tail=4.2), 0.65),
+            "whiff": _pack_sound(_whoosh(200, 0.16, 0.35, 14), 0.5),
+            "dodge": _pack_sound(_whoosh(130, 0.06, 0.75, 15), 0.55),
+            "select": _pack_sound(
+                _impact(55, 1500, 620, 0.5, 0.30, 0.95, 16, tail=3.0), 0.6),
+            "confirm": _pack_sound(_chime([660.0, 990.0], 70, 17), 0.65),
+            "ko": _pack_sound(
+                _impact(520, 170, 34, 1.0, 0.35, 0.5, 18, tail=1.6, sub=0.45), 1.0),
         }
     except Exception:
         SOUNDS = {}
@@ -199,13 +287,16 @@ class Game:
                     self._update_enemy_idx()
                     play_sound("select")
                 elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                    play_sound("confirm")
                     self.start_match()
                 return True
 
             if self.phase == "result":
                 if key == pygame.K_r:
+                    play_sound("confirm")
                     self.start_match()
                 elif key == pygame.K_ESCAPE:
+                    play_sound("select")
                     self.back_to_select()
                 return True
 
@@ -383,6 +474,8 @@ class Game:
                 play_sound("hit_heavy")
             else:
                 play_sound("hit")
+            if not guarded and ev.get("target") == self.player.name:
+                play_sound("hurt")
 
             if ev.get("tier") == "heavy" or counter or dmg >= config.HEAVY_DMG_THRESHOLD:
                 self.shake_t = config.SHAKE_FRAMES
@@ -500,6 +593,7 @@ class Game:
 def run_selftest(report_path):
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    pygame.mixer.pre_init(AUDIO_RATE, -16, 1, 512)
     pygame.init()
     init_audio()
     screen = pygame.display.set_mode((config.SCREEN_W, config.SCREEN_H))
@@ -593,7 +687,7 @@ def main():
             os.getcwd(), "selftest_report.json")
         sys.exit(run_selftest(path))
 
-    pygame.mixer.pre_init(22050, -16, 1, 512)
+    pygame.mixer.pre_init(AUDIO_RATE, -16, 1, 512)
     pygame.init()
     init_audio()
     screen = pygame.display.set_mode((config.SCREEN_W, config.SCREEN_H))

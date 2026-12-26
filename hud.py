@@ -2,6 +2,7 @@
 """HUD / 场景 / 火柴人渲染 / 选人界面 / 结算与调试面板（pygame 绘制层）。"""
 import math
 import os
+import sys
 
 import pygame
 
@@ -18,8 +19,15 @@ _bg_cache = None
 _FONT_CACHE = {}
 
 
+def _asset_path(*parts):
+    """源码运行与 PyInstaller 单文件运行时都能定位内置资源。"""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, *parts)
+
+
 def _load_cjk_font(size, bold):
-    candidates = []
+    # 优先使用随游戏分发的开源字体 Noto Sans SC（SIL OFL 1.1，覆盖中英文）
+    candidates = [_asset_path("assets", "fonts", "NotoSansSC-VF.ttf")]
     windir = os.environ.get("WINDIR", r"C:\Windows")
     if bold:
         candidates += [os.path.join(windir, "Fonts", "msyhbd.ttc"),

@@ -66,8 +66,8 @@ python main.py --selftest selftest_report.json
 
 ```bash
 pip install pygame pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name StickFight main.py
-# 产物在 dist/StickFight.exe
+pyinstaller --noconfirm --clean --onefile --windowed --name StickFight --add-data "assets;assets" main.py
+# 产物在 dist/StickFight.exe（已内置开源字体 assets/fonts/NotoSansSC-VF.ttf）
 ```
 
 ## 项目结构
@@ -83,6 +83,7 @@ stick_fight/
 ├── figure.py        # 程序化火柴人姿势（含招式动作与 AI 抬手预警）
 ├── hud.py           # 背景、血条/体力条、选人卡片、结算页、调试面板、中文描边字
 ├── test_rules.py    # 规则与回放单元测试
+├── assets/fonts/    # 内置开源字体 Noto Sans SC 与 OFL.txt
 ├── LICENSE          # MIT 开源协议
 └── release/         # 打包好的 StickFight.exe
 ```
@@ -93,6 +94,10 @@ stick_fight/
 
 ## 字体说明
 
-本项目**不包含、也不分发任何字体文件**。界面文字在运行时读取 Windows 自带的系统字体（微软雅黑 `msyh.ttc` / 黑体 `simhei.ttf`，以及兼容回退 `arialuni.ttf`；都找不到时回退到 pygame 默认字体），因此无需在仓库中附带微软雅黑或黑体，也不能把它们打包进项目再分发。
+游戏界面中英文统一使用随项目分发的开源字体 **Noto Sans SC（思源黑体同源）**：`assets/fonts/NotoSansSC-VF.ttf`，采用 **SIL Open Font License 1.1**，授权全文见 [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)，可用于视频录制、商用与再分发。
 
-如果要移植到没有这些字体的系统，建议换用 [思源黑体 / Noto Sans SC](https://github.com/notofonts/noto-cjk) 等 SIL OFL 开源字体，并随字体附带 `OFL.txt`。
+当内置字体缺失时，会回退到 Windows 自带的微软雅黑 `msyh.ttc` / 黑体 `simhei.ttf` 等系统字体，不会把系统商业字体打包进项目。
+
+## 音效说明
+
+打击、重击、受击、格挡、挥空、闪避、选人、确认、KO 等音效**全部由 `main.py` 在运行时用代码合成**（振荡器、噪声、包络），不包含也不依赖任何外部音频采样或第三方音效素材，随本项目一并按 **MIT License** 开源，可自由使用和修改。
