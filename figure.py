@@ -8,6 +8,7 @@ ry 向上为正；返回屏幕坐标（y 向下）。所有攻击出拳手套位
 import math
 
 import config
+import fighter
 
 
 def _clamp(v, lo=0.0, hi=1.0):
@@ -91,24 +92,19 @@ def build_pose(f, anim_t=0.0, tell_left=0, tell_move=None):
     atk = _attack_info(f) if state == "attack" else None
     if atk is not None:
         name, phase, u, frac = atk
-        m = f.move
-        reach = m["reach"]
-        gy = m["glove_y"]
-        active_start = (reach * 0.55, gy)
-        active_end = (reach, gy)
         if name in ("jab", "hook"):
             punching = "front"
         else:
             punching = "rear"
 
         if name == "upper":
-            # 蓄力下蹲，起跳式上勾
+            # 蓄力下蹲沉髋，随后蹬地起身：拳从低位沿自下而上的弧线撩向对手头部
             if phase == "startup":
-                wing_extra_drop = 16.0 * math.sin(math.pi * _clamp(u))
-                wing_lean = -3.0 * _clamp(u)
+                wing_extra_drop = 18.0 * math.sin(math.pi * _clamp(u))
+                wing_lean = -4.0 * _clamp(u)
             elif phase == "active":
-                wing_extra_drop = 6.0 * (1.0 - _clamp(u))
-                wing_lean = -4.0 * (1.0 - _clamp(u))
+                wing_extra_drop = -10.0 * _clamp(u)
+                wing_lean = 2.0 * _clamp(u)
             else:
                 wing_extra_drop = 0.0
                 wing_lean = 0.0
@@ -119,10 +115,18 @@ def build_pose(f, anim_t=0.0, tell_left=0, tell_move=None):
                 wing_lean = 1.0 * _clamp(u)
             else:
                 wing_lean = 3.0 * (1.0 - _clamp(u))
-        if getattr(f, "_dash", False):
-            wing_lean += 3.0
         lean += wing_lean
         drop += wing_extra_drop
+
+    # ---- 移动冲拳突进姿态：身体大幅前倾、沉髋蓄力爆发 ----
+    dash_k = 0.0
+    if getattr(f, "_dash", False) and state == "attack" and f.move is not None:
+        lf = config.DASH_LUNGE_FRAMES
+        mf = f.move_frame
+        dash_k = 1.0 if mf < lf else max(0.0, 1.0 - (mf - lf) / 8.0)
+    if dash_k > 0.0:
+        lean += 18.0 * dash_k
+        drop += 12.0 * dash_k
 
     # ---- 骨架高度 ----
     hip_h = 80.0 - drop * 0.55
@@ -147,6 +151,12 @@ def build_pose(f, anim_t=0.0, tell_left=0, tell_move=None):
         foot_b = (-28.0 - 8.0 * duck_k, 0.0)
     knee_f = (12.0 + 22.0 * duck_k + 5.0 * walk_swing, 40.0 - 6.0 * duck_k)
     knee_b = (-12.0 - 22.0 * duck_k - 5.0 * walk_swing, 40.0 - 6.0 * duck_k)
+    if dash_k > 0.0:
+        # 突进弓步：前腿大幅跨出、后腿蹬直，配合高速窜步位移
+        foot_f = (foot_f[0] + 40.0 * dash_k, foot_f[1])
+        foot_b = (foot_b[0] - 30.0 * dash_k, foot_b[1])
+        knee_f = (knee_f[0] + 18.0 * dash_k, knee_f[1] - 8.0 * dash_k)
+        knee_b = (knee_b[0] - 16.0 * dash_k, knee_b[1] - 4.0 * dash_k)
 
     # 双肩
     sh_f = (lean + 9.0, shoulder_h - 3.0)
@@ -175,14 +185,15 @@ def build_pose(f, anim_t=0.0, tell_left=0, tell_move=None):
         glove_b = (lean + 8.0, shoulder_h - 24.0 + 1.5 * math.sin(anim_t * 4.0 + 1.0))
         bend_f, bend_b = -10.0, -10.0
 
-    # ---- 攻击手覆盖 ----
+    # ---- 攻击手覆盖（拳套轨迹与 Fighter.active_hitbox 完全一致）----
     if atk is not None:
         name, phase, u, frac = atk
         m = f.move
         reach = m["reach"]
-        gy = m["glove_y"]
-        active_start = (reach * 0.55, gy)
-        active_end = (reach, gy)
+        s_frac, s_gy = fighter.glove_offset(m, 0.0)
+        e_frac, e_gy = fighter.glove_offset(m, 1.0)
+        active_start = (reach * s_frac, s_gy)
+        active_end = (reach * e_frac, e_gy)
 
         if name == "jab":
             guard_pt = (lean + 24.0, shoulder_h + 6.0)
@@ -193,9 +204,9 @@ def build_pose(f, anim_t=0.0, tell_left=0, tell_move=None):
         elif name == "hook":
             guard_pt = (lean + 24.0, shoulder_h + 6.0)
             windup = (lean - 10.0, shoulder_h + 2.0)
-        else:  # upper
+        else:  # upper：拳从低位后拉，再自下而上撩向头部
             guard_pt = (lean + 4.0, shoulder_h + 2.0)
-            windup = (lean + 14.0, 70.0 - wing_extra_drop * 0.2)
+            windup = (lean + 10.0, 52.0)
 
         if phase == "startup":
             if u < 0.55:
@@ -203,7 +214,8 @@ def build_pose(f, anim_t=0.0, tell_left=0, tell_move=None):
             else:
                 g = _lerp(windup, active_start, _ease((u - 0.55) / 0.45))
         elif phase == "active":
-            g = (reach * frac, gy)
+            a_frac, a_gy = fighter.glove_offset(m, u)
+            g = (reach * a_frac, a_gy)
         else:
             g = _lerp(active_end, guard_pt, _ease(u))
 

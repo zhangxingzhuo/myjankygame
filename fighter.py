@@ -10,6 +10,28 @@ GROUND_Y = config.GROUND_Y
 _STUN = config.HITSTUN
 
 
+def glove_offset(move, prog):
+    """判定帧内拳套相对位置 (水平系数, 高度)，fighter 判定与 figure 渲染共用。
+
+    水平系数 0.55→1.0；高度从 glove_y 线性升至 glove_y2（若配置）——
+    上勾拳即由此实现「自下而上撩向对手头部」的上升轨迹。
+    """
+    prog = max(0.0, min(1.0, prog))
+    frac = 0.55 + 0.45 * prog
+    gy = move["glove_y"]
+    gy2 = move.get("glove_y2")
+    if gy2 is not None:
+        gy = gy + (gy2 - gy) * prog
+    return frac, gy
+
+
+def move_cost(name, duck_counter=False):
+    """出招耗体力（供主循环 / AI 做体力门槛判断）。"""
+    if name == "upper" and duck_counter:
+        return config.DUCK_UPPER.get("stamina", 0)
+    return config.MOVE_FRAMES[name].get("stamina", 0)
+
+
 class Fighter:
     def __init__(self, name, color, x, facing, is_human):
         self.name = name
@@ -90,7 +112,9 @@ class Fighter:
         return (id(self), self.instance)
 
     def can_duck(self):
-        return (self.state in ("idle", "walk")
+        # duck_rise 也可再次下潜：躲闪成功后（无 duck_lock）可无缝连躲；
+        # 躲闪失败后 duck_lock>0 仍然锁住，不能连躲。
+        return (self.state in ("idle", "walk", "duck_rise")
                 and self.stamina >= config.DUCK_COST and self.duck_lock == 0)
 
     # ---------- 判定盒 ----------
@@ -101,9 +125,9 @@ class Fighter:
         m = self.move
         if m["start"] <= self.move_frame < m["start"] + m["act"]:
             prog = (self.move_frame - m["start"] + 1) / m["act"]
-            reach = m["reach"] * (0.55 + 0.45 * prog)
-            return (self.x + self.facing * reach,
-                    self.y - m["glove_y"], config.GLOVE_HIT_R)
+            frac, gy = glove_offset(m, prog)
+            return (self.x + self.facing * m["reach"] * frac,
+                    self.y - gy, config.GLOVE_HIT_R)
         return None
 
     def standing_hurtboxes(self):
@@ -136,10 +160,15 @@ class Fighter:
 
     # ---------- 出招 ----------
     def start_move(self, name, dash=False, duck_counter=False):
+        """出招并消耗体力；体力不足返回 False（不出拳）。"""
         if name == "upper" and duck_counter:
             fd = config.DUCK_UPPER
         else:
             fd = config.MOVE_FRAMES[name]
+        cost = fd.get("stamina", 0)
+        if self.stamina < cost:
+            return False
+        self.stamina -= cost
         mv = dict(fd)
         mv["start"] = fd["startup"]
         mv["act"] = fd["active"]
@@ -166,6 +195,7 @@ class Fighter:
         self._whiff_applied = False
         self.inertia = config.DASH_INERTIA_FRAMES if dash else 0
         self.dash_dir = self.move_dir if self.move_dir else self.facing
+        return True
 
     def start_duck(self):
         """开始下潜（消耗 35 体力）。成功返回 True。"""
@@ -236,33 +266,44 @@ class Fighter:
         return self._stun_len
 
     def _step_ground(self, move_dir):
-        # 站立抱架：不移动且体力 > 0 时生效，每秒耗 10 体力；耗尽 → 破防硬直
+        # 体力模型：出拳 / 下潜 / 挡拳消耗，站立 / 移动 / 抱架均缓慢恢复。
+        # 抱架本身不再掉体力；破防改由「挡拳耗光体力」触发（见 combat.resolve_pair）。
         guarding = self.guard_hold and move_dir == 0 and self.stamina > 0.0
         if guarding:
-            self.stamina = max(0.0, self.stamina - config.GUARD_STAMINA_PER_SEC / config.FPS)
+            self.stamina = min(config.MAX_STAMINA,
+                               self.stamina + config.STAMINA_REGEN / config.FPS)
             self.vx = 0.0
             self.state = "idle"
-            if self.stamina <= 0.0:
-                self.guard_hold = False
-                self.state, self.state_frame = "guardbreak", 0
-                self._stun_len = config.GUARD_BREAK_FRAMES
-                self.stun_left = config.GUARD_BREAK_FRAMES
-                return
         else:
             spd = config.WALK_SPEED
             if self.guard_hold and self.stamina > 0.0:
                 spd *= config.MOVE_GUARD_FACTOR
             self.vx = move_dir * spd
-            # 非抱架状态缓慢恢复体力（走/站均可，避免破防后永远无法再格挡）
-            self.stamina = min(config.MAX_STAMINA, self.stamina + 8.0 / config.FPS)
+            self.stamina = min(config.MAX_STAMINA,
+                               self.stamina + config.STAMINA_REGEN / config.FPS)
             self.state = "walk" if move_dir else "idle"
         self.x += self.vx
 
+    def guard_break(self):
+        """抱架中被击中耗光体力 → 破防：张开抱架进入长硬直。"""
+        self.state = "guardbreak"
+        self.state_frame = 0
+        self.guard_hold = False
+        self._stun_len = config.GUARD_BREAK_FRAMES
+        self.stun_left = config.GUARD_BREAK_FRAMES
+
     def _step_attack(self):
-        # 移动冲拳：出拳后惯性帧内可继续位移；其余招式锁位移
-        if self._dash and self.inertia > 0:
-            self.inertia -= 1
-            self.x += self.dash_dir * config.WALK_SPEED * config.DASH_INERTIA_MUL
+        # 移动冲拳：前 DASH_LUNGE_FRAMES 帧高速窜步（明显突进），
+        # 之后保留惯性帧内低速滑行；其余招式锁位移
+        if self._dash:
+            if self.move_frame < config.DASH_LUNGE_FRAMES:
+                self.x += self.dash_dir * config.DASH_LUNGE_SPEED
+                self.inertia = max(0, self.inertia - 1)
+            elif self.inertia > 0:
+                self.inertia -= 1
+                self.x += self.dash_dir * config.WALK_SPEED * config.DASH_INERTIA_MUL
+            else:
+                self.vx = 0.0
         else:
             self.vx = 0.0
         m = self.move

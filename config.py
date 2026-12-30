@@ -26,6 +26,7 @@ HEAD_CENTER_Y = 158               # 头中心高度（= BODY_TOP + HEAD_R + 颈�
 # ---------------- 基础 ----------------
 MAX_HP = 100
 MAX_STAMINA = 100
+STAMINA_REGEN = 18.0                # 每秒体力恢复（站立/移动/抱架均恢复；出拳/下潜/挡拳消耗）
 WALK_SPEED = 4.2                  # px/帧 ≈ 250 px/s（60fps）
 MOVE_GUARD_FACTOR = 0.7           # 移动中视同抱架：移动速度 -30%
 DASH_INERTIA_MUL = 0.4            # 移动冲拳：距离 + 位移惯性 ×0.4
@@ -34,23 +35,31 @@ DASH_INERTIA_MUL = 0.4            # 移动冲拳：距离 + 位移惯性 ×0.4
 GRAVITY = 2400.0                  # 重力加速度 px/s²（向下为正：每帧 vy += 40）
 JUMP_V0 = -620.0                  # 起跳初速 px/s（向上为负；滞空 ≈31 帧，峰高 ≈80px）
 
+# ---------------- 版本 ----------------
+VERSION = "第三版"
+
 # ---------------- 招式帧数据 ----------------
 # startup/active/recovery 均为帧数；damage 基础伤害；reach 拳心水平距离(px)；
-# glove_y 拳套判定圆中心高度(相对脚底)；tier 轻/中/重；telegraph 是否有可见抬手。
+# glove_y 拳套判定圆中心高度(相对脚底)；glove_y2 判定帧内拳套上升终点高度
+# （上勾拳自下而上撩向头部，缺省则判定帧高度不变）；tier 轻/中/重；
+# telegraph 是否有可见抬手。
+# stamina 为出拳耗体力（体力不足则出不了拳）。
 MOVE_FRAMES = {
-    "jab":     dict(startup=4,  active=3,  recovery=7,  damage=4,  reach=90,  glove_y=150, tier="light",  telegraph=False),
-    "straight":dict(startup=6,  active=4,  recovery=11, damage=7,  reach=100, glove_y=150, tier="light",  telegraph=True),
-    "hook":    dict(startup=9,  active=4,  recovery=14, damage=10, reach=95,  glove_y=120, tier="medium", telegraph=True),
-    "upper":   dict(startup=11, active=5,  recovery=15, damage=12, reach=80,  glove_y=100, tier="heavy",  telegraph=True),
+    "jab":     dict(startup=4,  active=3,  recovery=7,  damage=4,  reach=90,  glove_y=150, tier="light",  telegraph=False, stamina=5),
+    "straight":dict(startup=6,  active=4,  recovery=11, damage=7,  reach=100, glove_y=150, tier="light",  telegraph=True,  stamina=8),
+    "hook":    dict(startup=9,  active=4,  recovery=14, damage=10, reach=95,  glove_y=120, tier="medium", telegraph=True,  stamina=12),
+    "upper":   dict(startup=11, active=5,  recovery=15, damage=12, reach=80,  glove_y=70, glove_y2=HEAD_CENTER_Y, tier="heavy", telegraph=True, stamina=15),
 }
 
 # 移动冲拳：前摇+2 / 后摇-2 / 伤害×1.2 / 距离+位移惯性×0.4（判定帧不变）
 DASH_PUNCH_MOD = dict(startup_add=2, recovery_sub=2, dmg_mul=1.2)
 DASH_INERTIA_FRAMES = 13          # 移动冲拳：出拳后 13 帧内保留移动惯性
+DASH_LUNGE_FRAMES = 6             # 突进：出招前 6 帧高速窜步，形成明显前冲
+DASH_LUNGE_SPEED = 12.0           # 突进速度 px/帧（≈720 px/s，远超走速 250 px/s）
 
-# 下潜反击上勾拳（下潜中出 L）：前摇 6 帧，其余同常规上勾
+# 下潜反击上勾拳（下潜中出 L）：前摇 6 帧，其余同常规上勾（同样自下而上撩向头部）
 DUCK_UPPER = dict(startup=6, active=5, recovery=15, damage=12, reach=80,
-                  glove_y=64, tier="heavy")
+                  glove_y=64, glove_y2=HEAD_CENTER_Y, tier="heavy", stamina=15)
 
 # ---------------- 受击 / 硬直 ----------------
 HITSTUN = {"light": 12, "medium": 18, "heavy": 24}   # 轻/中/重 受击硬直（帧）
@@ -64,7 +73,8 @@ PARRY_STUN_EXTRA = 20               # 抓迎击（识破）后对手迎击作废
 
 # ---------------- 抱架（guard）----------------
 GUARD_REDUCE = 0.10                 # 站立格挡：受到伤害 ×10%（向上取整，保底 1 点）
-GUARD_STAMINA_PER_SEC = 10.0        # 抱架每秒耗 10 体力
+# 抱架本身不耗体力（站立即恢复）；但每挡下一拳按拳重耗体力，耗光 → 破防
+GUARD_HIT_STAMINA = {"light": 5, "medium": 9, "heavy": 14}   # 挡拳耗体力（轻/中/重）
 GUARD_BREAK_FRAMES = 30             # 体力耗尽强制张开抱架 30 帧（破防硬直）
 
 # ---------------- 下潜躲闪（duck）----------------

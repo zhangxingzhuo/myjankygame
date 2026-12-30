@@ -70,6 +70,12 @@ def resolve_pair(atk, dfd, events):
 
     dfd.apply_hit(dmg, d, tier=tier, counter=counter)
     dfd.knock(d, physics.knockback(dmg))
+    # 抱架挡拳：按拳重消耗受击方体力，耗光 → 破防（抱架本身不掉体力）
+    if guarded:
+        dfd.stamina = max(0.0, dfd.stamina
+                          - config.GUARD_HIT_STAMINA.get(tier, 5))
+        if dfd.stamina <= 0.0:
+            dfd.guard_break()
     atk.landed = True
     atk.combo = hit_index
     atk.hitstop = max(atk.hitstop, config.HITSTOP_ATK)

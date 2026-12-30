@@ -18,6 +18,7 @@ action 为 None 或 {"name": 招式, "dash": bool, "duck_counter": bool}，
 import random
 
 import config
+from fighter import move_cost
 
 
 class AI:
@@ -57,6 +58,10 @@ class AI:
     def _start_tell(self, action):
         self.tell_action = action
         self.tell_left = self.rng.randint(config.AI_TELL_MIN, config.AI_TELL_MAX)
+
+    def _can_punch(self, name, duck_counter=False):
+        """体力是否够出这一拳（不够则 AI 不出拳，改为走位恢复）。"""
+        return self.me.stamina >= move_cost(name, duck_counter)
 
     def _pick_combo(self):
         """加权随机选择出拳串；玩家近期反复下潜 → 不用刺拳、改摆拳/上勾。"""
@@ -149,7 +154,8 @@ class AI:
                 return 0, None
             act = self.tell_action
             self.tell_action = None
-            if act is not None and me.can_act():
+            if (act is not None and me.can_act()
+                    and self._can_punch(act["name"], act.get("duck_counter", False))):
                 return 0, act
             return 0, None
 
@@ -158,7 +164,7 @@ class AI:
                 and self._punish_inst != foe.instance):
             self._punish_inst = foe.instance
             if self.rng.random() < config.AI_WHIFF_COUNTER_P:
-                if d <= config.AI_PUNCH_RANGE + 35:
+                if d <= config.AI_PUNCH_RANGE + 35 and self._can_punch("jab"):
                     self._punish_cd = 45
                     self.combo = None
                     self.combo_i = 0
@@ -174,6 +180,12 @@ class AI:
             else:
                 name = self.combo[self.combo_i]
                 if d > config.AI_PUNCH_RANGE:
+                    self.move_dir = toward
+                    return self.move_dir, None
+                if not self._can_punch(name):
+                    # 体力不足出不了这一拳：中断本串，走位恢复后重新决策
+                    self.combo = None
+                    self.combo_i = 0
                     self.move_dir = toward
                     return self.move_dir, None
                 self.combo_i += 1
@@ -212,10 +224,16 @@ class AI:
                 self.walk_dir = toward
                 self.move_dir = toward
                 return self.move_dir, None
-            if self.rng.random() < 0.5:
+            if self.rng.random() < 0.5 and self._can_punch("jab"):
                 return 0, {"name": "jab", "dash": True, "duck_counter": False}
-            self._start_tell({"name": "upper", "dash": False, "duck_counter": False})
-            return 0, None
+            if self._can_punch("upper"):
+                self._start_tell({"name": "upper", "dash": False, "duck_counter": False})
+                return 0, None
+            # 两拳都出不起：走近对手边恢复体力边等下次决策
+            self.walk_left = 3
+            self.walk_dir = toward
+            self.move_dir = toward
+            return self.move_dir, None
 
         # 常规：选择出拳串并走近；或短距离游走/后撤
         if self.rng.random() < 0.65 or d <= config.AI_APPROACH_DIST:

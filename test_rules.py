@@ -69,6 +69,72 @@ class RuleTests(unittest.TestCase):
             self.assertAlmostEqual(cy, a.y - config.MOVE_FRAMES["straight"]["glove_y"])
             self.assertGreater(cx, a.x)
 
+    # ---------- 上勾拳自下而上 ----------
+    def test_uppercut_hitbox_rises_to_head(self):
+        """上勾拳判定帧内拳套高度自下而上单调上升，终点到达头部高度。"""
+        a, _ = new_pair()
+        a.start_move("upper")
+        seen = []
+        for _ in range(40):
+            if a.in_active():
+                seen.append(a.active_hitbox())
+            a.step(0)
+        self.assertEqual(len(seen), config.MOVE_FRAMES["upper"]["active"])
+        heights = [a.y - cy for _cx, cy, _r in seen]
+        for i in range(1, len(heights)):
+            self.assertGreater(heights[i], heights[i - 1], "拳套高度应逐帧上升")
+        self.assertAlmostEqual(heights[-1], config.HEAD_CENTER_Y, delta=1e-6,
+                               msg="上勾拳终点应到达头部高度")
+        self.assertLess(heights[0], config.HEAD_CENTER_Y - 40,
+                        "上勾拳应从低位（髋部附近）起手")
+
+    def test_uppercut_can_hit_standing_head(self):
+        """站立对手的头部圆应能被上勾拳判定帧触及。"""
+        a, b = new_pair(dx=88.0)
+        a.start_move("upper")
+        head = ("circ", b.x, b.y - config.HEAD_CENTER_Y, config.HEAD_R)
+        hit_head = False
+        for _ in range(40):
+            if a.in_active():
+                cx, cy, r = a.active_hitbox()
+                if physics.circle_circle_hit(cx, cy, r, head[1], head[2], head[3]):
+                    hit_head = True
+            a.step(0)
+            b.step(0)
+        self.assertTrue(hit_head, "上勾拳应能打到站立对手的头部")
+
+    def test_duck_upper_also_rises_to_head(self):
+        """下潜反击上勾同样配置了上升终点（自下而上）。"""
+        self.assertIn("glove_y2", config.DUCK_UPPER)
+        self.assertEqual(config.DUCK_UPPER["glove_y2"], config.HEAD_CENTER_Y)
+
+    # ---------- 移动冲拳突进 ----------
+    def test_dash_punch_lunge_burst(self):
+        """突进窗口内每帧高速前冲 DASH_LUNGE_SPEED px。"""
+        a, _ = new_pair(dx=300.0)
+        a.move_dir = 1
+        a.start_move("straight", dash=True)
+        prev = a.x
+        for _ in range(config.DASH_LUNGE_FRAMES):
+            a.step(0)
+            self.assertAlmostEqual(a.x - prev, config.DASH_LUNGE_SPEED, delta=1e-6)
+            prev = a.x
+
+    def test_dash_punch_moves_much_further_than_stationary(self):
+        """冲拳总位移应明显大于原地出拳（明显突进）。"""
+        a1, _ = new_pair(dx=300.0)
+        a1.move_dir = 1
+        a1.start_move("straight", dash=True)
+        x0 = a1.x
+        for _ in range(40):
+            a1.step(0)
+        a2, _ = new_pair(dx=300.0)
+        a2.start_move("straight")
+        for _ in range(40):
+            a2.step(0)
+        self.assertAlmostEqual(a2.x - 380.0, 0.0, delta=1e-6, msg="原地出拳不应位移")
+        self.assertGreater(a1.x - x0, 45.0, "冲拳应有明显前冲位移")
+
     # ---------- 伤害公式 / 连段 / 格挡 / counter ----------
     def test_damage_basic_and_guard_floor(self):
         self.assertEqual(physics.resolve_strike(4, 1)[0], 4)      # 刺拳 4×0.95=3.8→4
@@ -226,6 +292,35 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(b.move["start"], config.DUCK_UPPER["startup"])
         self.assertEqual(b.move["start"], 6)
 
+    def test_duck_chain_after_successful_dodge(self):
+        """躲闪成功后（起身中、无锁定）可再次下潜连躲。"""
+        a, b = new_pair(dx=85.0)
+        b.start_duck()
+        a.start_move("straight")
+        for _ in range(30):
+            combat.advance(a, b)
+            a.step(0)
+            b.step(0)
+            if b.state == "duck_rise" and b.dodged:
+                break
+        self.assertTrue(b.dodged, "应成功躲开这一拳")
+        self.assertEqual(b.state, "duck_rise")
+        self.assertEqual(b.duck_lock, 0, "躲闪成功不应有下潜锁定")
+        self.assertAlmostEqual(b.stamina, config.MAX_STAMINA)
+        self.assertTrue(b.can_duck(), "躲闪成功后应能连躲")
+        self.assertTrue(b.start_duck(), "起身中可再次下潜")
+        self.assertEqual(b.state, "duck")
+
+    def test_duck_whiff_blocks_chain(self):
+        """躲闪失败（躲空）后锁定，不能连躲。"""
+        b = Fighter("B", (64, 128, 235), 500.0, -1, False)
+        b.start_duck()
+        for _ in range(10):
+            b.step(0)
+        self.assertEqual(b.state, "duck_rise")
+        self.assertEqual(b.duck_lock, config.DUCK_WHIFF_LOCK)
+        self.assertFalse(b.can_duck(), "躲空后锁定，不能连躲")
+
     # ---------- 落空惩罚 ----------
     def test_whiff_extends_recovery_20_percent(self):
         a, b = new_pair(dx=600.0)   # 打不到
@@ -243,22 +338,65 @@ class RuleTests(unittest.TestCase):
         combat.advance(a, b)
         self.assertEqual(a.move["rec"], rec_before + extra)
 
-    # ---------- 抱架破防 ----------
-    def test_guard_drain_breaks_guard(self):
+    # ---------- 体力模型：出拳掉 / 不拳恢复 / 挡拳掉 / 破防 ----------
+    def test_standing_recovers_stamina(self):
+        """站立抱架不再掉体力，反而缓慢恢复。"""
         f = Fighter("G", (255, 255, 255), 300.0, 1, True)
         f.guard_hold = True
-        f.stamina = 1.0
-        for _ in range(20):
+        f.stamina = 50.0
+        for _ in range(60):            # 1 秒
             f.step(0)
-            if f.state == "guardbreak":
-                break
-        self.assertEqual(f.state, "guardbreak")
-        self.assertEqual(f.guard_hold, False)
-        self.assertEqual(f.stun_left, config.GUARD_BREAK_FRAMES)
+        self.assertGreater(f.stamina, 50.0, "站立不动应恢复体力")
+        self.assertAlmostEqual(f.stamina, 50.0 + config.STAMINA_REGEN, delta=0.6)
+        self.assertEqual(f.state, "idle")
+
+    def test_punch_costs_stamina_and_gates(self):
+        """出拳掉体力；体力不足时出不了拳、也不扣体力。"""
+        f = Fighter("T", (255, 255, 255), 300.0, 1, True)
+        f.stamina = 10.0
+        self.assertTrue(f.start_move("straight"))       # 耗 8 → 剩 2
+        self.assertAlmostEqual(f.stamina, 2.0)
+        self.assertEqual(f.state, "attack")
+
+        f2 = Fighter("T2", (255, 255, 255), 300.0, 1, True)
+        f2.stamina = 10.0
+        self.assertFalse(f2.start_move("hook"))         # 需 12 > 10
+        self.assertEqual(f2.state, "idle", "体力不足不应出拳")
+        self.assertAlmostEqual(f2.stamina, 10.0, "出拳失败不扣体力")
+
+    def test_guard_break_from_blocked_hits(self):
+        """抱架挡拳掉光体力 → 破防（直接结算，排除前摇期恢复干扰）。"""
+        a, b = new_pair(dx=88.0)
+        b.stamina = 5.0                # 恰好够挡一记轻拳（light 耗 5）
+        b.guard_hold = True
+        a.start_move("jab")
+        while not a.in_active():
+            a.step(0)
+        combat.resolve_pair(a, b, [])
+        self.assertAlmostEqual(b.stamina, 0.0)
+        self.assertEqual(b.state, "guardbreak")
+        self.assertEqual(b.stun_left, config.GUARD_BREAK_FRAMES)
+        self.assertFalse(b.guard_hold)
         # 破防硬直结束后能恢复
         for _ in range(config.GUARD_BREAK_FRAMES + 5):
-            f.step(0)
-        self.assertEqual(f.state, "idle")
+            b.step(0)
+        self.assertEqual(b.state, "idle")
+
+    def test_guarded_hit_drains_stamina_by_tier(self):
+        """挡拳掉体力按拳重：重拳掉得比轻拳多。"""
+        for move_name, tier in (("jab", "light"), ("hook", "medium"),
+                                ("upper", "heavy")):
+            a, b = new_pair(dx=88.0)
+            b.stamina = 100.0
+            b.guard_hold = True
+            a.start_move(move_name)
+            while not a.in_active():        # 推进到判定帧（不位移）
+                a.step(0)
+            before = b.stamina
+            combat.resolve_pair(a, b, [])
+            cost = config.GUARD_HIT_STAMINA[tier]
+            self.assertAlmostEqual(b.stamina, before - cost, delta=1e-6,
+                                   msg=f"挡 {move_name} 应掉 {cost} 体力")
 
     # ---------- AI tell ----------
     def test_ai_telegraph_for_non_jab(self):

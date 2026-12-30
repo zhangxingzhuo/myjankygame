@@ -230,9 +230,15 @@ def draw_fighter(surface, f, pose, anim_t=0.0, preview=False):
         pg = pose["punching"]
         if pg:
             trail_len = 26.0 if f.in_active() else 12.0
-            pygame.draw.line(surface, mix(light, (255, 255, 255), 0.35),
-                             (pg[0] - facing * trail_len, pg[1]),
-                             (pg[0] - facing * 4, pg[1]), 5)
+            if getattr(f, "move_name", None) == "upper":
+                # 上勾拳：拖尾沿自下而上的上升轨迹
+                pygame.draw.line(surface, mix(light, (255, 255, 255), 0.35),
+                                 (pg[0], pg[1] + trail_len),
+                                 (pg[0], pg[1] + 4), 5)
+            else:
+                pygame.draw.line(surface, mix(light, (255, 255, 255), 0.35),
+                                 (pg[0] - facing * trail_len, pg[1]),
+                                 (pg[0] - facing * 4, pg[1]), 5)
 
     # 破防星星
     if getattr(f, "state", "") == "guardbreak":
@@ -457,8 +463,8 @@ def draw_select(surface, previews, selected_idx, enemy_idx, anim_t):
     title_f = get_font(78, True)
     text_outline(surface, title_f, "火柴拳斗", (w // 2, 88), (250, 240, 214), center=True)
     sub_f = get_font(23, True)
-    text_outline(surface, sub_f, "S T I C K   F I G H T   ·   第一版", (w // 2, 144),
-                 (160, 205, 240), center=True)
+    text_outline(surface, sub_f, f"S T I C K   F I G H T   ·   {config.VERSION}",
+                 (w // 2, 144), (160, 205, 240), center=True)
 
     card_w, card_h = 260, 356
     gap = 24

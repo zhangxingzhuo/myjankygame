@@ -23,7 +23,7 @@ import combat
 import figure
 import hud
 from ai import AI
-from fighter import Fighter
+from fighter import Fighter, move_cost
 
 COLOR_NAMES = {"red": "红色", "blue": "蓝色", "green": "绿色", "purple": "紫色"}
 KEY_TO_ACTION = {
@@ -354,8 +354,10 @@ class Game:
                 self.buffer = None
         if self.buffer is not None and p.can_act():
             b = self.buffer
-            self.buffer = None
-            self._start_player_move(b["name"], mdir)
+            if p.stamina >= move_cost(b["name"]):
+                self.buffer = None
+                self._start_player_move(b["name"], mdir)
+            # 体力不足：保留缓冲等待恢复（TTL 耗尽自然过期）
         actions = self.pending_actions
         self.pending_actions = []
         for name in actions:
@@ -363,11 +365,17 @@ class Game:
                 p.start_duck()
                 continue
             if name == "upper" and p.state in ("duck", "duck_rise"):
-                p.move_dir = mdir
-                p.start_move("upper", duck_counter=True)
+                if p.stamina >= move_cost("upper", duck_counter=True):
+                    p.move_dir = mdir
+                    p.start_move("upper", duck_counter=True)
+                else:
+                    self._popup_no_stamina()
                 continue
             if p.can_act():
-                self._start_player_move(name, mdir)
+                if p.stamina >= move_cost(name):
+                    self._start_player_move(name, mdir)
+                else:
+                    self._popup_no_stamina()
             elif p.state == "attack":
                 self.buffer = {"name": name, "ttl": config.INPUT_BUFFER, "dash": mdir != 0}
             # 受击硬直/破防中不缓存出招
@@ -418,6 +426,16 @@ class Game:
         p = self.player
         p.move_dir = mdir
         p.start_move(name, dash=(mdir != 0))
+
+    def _popup_no_stamina(self):
+        """体力不足出拳被拒时的小提示。"""
+        if self.player is None:
+            return
+        self.popups.append({
+            "x": self.player.x, "y": config.GROUND_Y - 205,
+            "text": "体力不足", "color": (150, 165, 190),
+            "life": 20, "maxlife": 20, "size": 17,
+        })
 
     def _whiff_sounds(self):
         self._check_whiff_sounds()
